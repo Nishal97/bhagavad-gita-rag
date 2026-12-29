@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from config import COLLECTION, DB_PATH, RECORDS_PATH
 
 import chromadb
 
@@ -19,8 +20,8 @@ class ChromaVectorStore:
 		collection_name: str = "documents",
 		persist_directory: str = "./chroma_db",
 	) -> None:
-		self.client = chromadb.PersistentClient(path=persist_directory)
-		self.collection = self.client.get_or_create_collection(name=collection_name)
+		self.client = chromadb.PersistentClient(path=str(DB_PATH))
+		self.collection = self.client.get_or_create_collection(name=COLLECTION)
 
 	def add_documents(
 		self,
