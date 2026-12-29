@@ -2,7 +2,10 @@ import gradio as gr
 import ollama
 import re
 
-from datastore import ChromaVectorStore
+try:
+    from .datastore import ChromaVectorStore
+except ImportError:
+    from datastore import ChromaVectorStore
 
 store = ChromaVectorStore()
 

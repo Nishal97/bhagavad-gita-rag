@@ -31,14 +31,14 @@ def clean(text):
     text = unicodedata.normalize("NFKC", text)              # selﬂess -> selfless
     text = text.replace("\u00ad", "")
     text = re.sub(r"([a-z]),([A-Z])", r"\1, \2", text)      # "teacher,Sri" -> "teacher, Sri"
-    lines = [l.strip() for l in text.splitlines()]
-    return "\n".join("" if JUNK_RE and JUNK_RE.match(l) else l for l in lines)
+    lines = [line.strip() for line in text.splitlines()]
+    return "\n".join("" if JUNK_RE and JUNK_RE.match(line) else line for line in lines)
 
 
 def join(lines):
     out = ""
-    for l in lines:
-        out += l if out.endswith("-") else (" " + l if out else l)
+    for line in lines:
+        out += line if out.endswith("-") else (" " + line if out else line)
     return out
 
 
@@ -55,8 +55,8 @@ def find_sections(lines):
     gloss_i = last_index(lines, "Glossary", index_i)
     notes_i = last_index(lines, "Notes", gloss_i)
     heads, expect = {}, 1                                    # chapter -> (line, title)
-    for i, l in enumerate(lines[:notes_i]):
-        m = HEAD_RE.match(l)
+    for i, line in enumerate(lines[:notes_i]):
+        m = HEAD_RE.match(line)
         nxt = next((x for x in lines[i + 1:] if x), "")
         if m and int(m.group(1)) == expect and (nxt in SPEAKERS or re.match(r"1\s", nxt)):
             heads[expect] = (i, m.group(2))
@@ -119,23 +119,23 @@ def parse_verses(ch, title, lines):
 # ---------- commentary ----------
 def split_paragraphs(lines, headings=False):
     """Return [("p", paragraph) | ("h", heading), ...]. Paragraph ends = short line ending a sentence."""
-    lines = [l for l in lines if l]
+    lines = [line for line in lines if line]
     if not lines:
         return []
-    width = sorted(len(l) for l in lines)[int(len(lines) * 0.9)]      # typical full-line width
+    width = sorted(len(line) for line in lines)[int(len(lines) * 0.9)]      # typical full-line width
     items, cur = [], []
-    for l in lines:
+    for line in lines:
         after_sentence = not cur or re.search(r'[.?!”"’)]$', cur[-1])
-        is_head = (headings and after_sentence and len(l) < 0.5 * width and len(l.split()) <= 8
-                   and not re.search(r'[.?!,;:”"’)]$', l))              # short, unpunctuated, follows a sentence end
+        is_head = (headings and after_sentence and len(line) < 0.5 * width and len(line.split()) <= 8
+                   and not re.search(r'[.?!,;:”"’)]$', line))              # short, unpunctuated, follows a sentence end
         if is_head:
             if cur:
                 items.append(("p", join(cur)))
                 cur = []
-            items.append(("h", l))
+            items.append(("h", line))
             continue
-        cur.append(l)
-        if re.search(r'[.?!”"’)]$', l) and len(l) < 0.75 * width:     # short line ending a sentence
+        cur.append(line)
+        if re.search(r'[.?!”"’)]$', line) and len(line) < 0.75 * width:     # short line ending a sentence
             items.append(("p", join(cur)))
             cur = []
     if cur:
@@ -170,7 +170,7 @@ def pack(paras, target=1200, hard=2500):
 
 
 def parse_commentary(ch, title, lines):
-    body = [l for l in lines if l][2:]                                # drop "Chapter Two" + title line
+    body = [line for line in lines if line][2:]                                # drop "Chapter Two" + title line
     chunks = pack([t for _, t in split_paragraphs(body)])
     return [{"id": f"c{ch}-{i}", "document": c,
              "metadata": {"type": "commentary", "chapter": ch, "part": i, "title": title}}
@@ -209,22 +209,22 @@ def parse_notes(lines):
             recs.append({"id": rid, "document": join(cur["lines"]),
                          "metadata": {"type": "note", "chapter": ch, "verse_start": a, "verse_end": b}})
 
-    for l in lines:
-        m = NOTE_CH_RE.match(l)
+    for line in lines:
+        m = NOTE_CH_RE.match(line)
         if m and m.group(1).title() in WORDS:
             flush()
             cur, ch, last = None, WORDS.index(m.group(1).title()) + 1, 0
             continue
-        if not ch or not l:
+        if not ch or not line:
             continue
-        m = NOTE_START_RE.match(l)
+        m = NOTE_START_RE.match(line)
         if m and int(m.group(1)) >= last:                              # verse numbers only go up within a chapter
             flush()
             a = int(m.group(1))
             b = int(m.group(2)) if m.group(2) else a
-            cur, last = {"a": a, "b": b, "lines": [l[m.end():]]}, a
+            cur, last = {"a": a, "b": b, "lines": [line[m.end():]]}, a
         elif cur:
-            cur["lines"].append(l)
+            cur["lines"].append(line)
     flush()
     return recs
 
@@ -246,17 +246,17 @@ def longest_sorted(cands):
 
 
 def parse_glossary(lines):
-    lines = [l for l in lines]
+    lines = [line for line in lines]
     cands = []
-    for i, l in enumerate(lines):
-        m = TERM_RE.match(l)
+    for i, line in enumerate(lines):
+        m = TERM_RE.match(line)
         if m and m.group(1).casefold() not in STOP:
             cands.append((i, m.group(1)))
     chosen = longest_sorted(cands) if cands else []                    # real terms are alphabetical
     recs, seen = [], set()
     for k, (i, term) in enumerate(chosen):
         end = chosen[k + 1][0] if k + 1 < len(chosen) else len(lines)
-        definition = join([l for l in lines[i:end] if l])
+        definition = join([line for line in lines[i:end] if line])
         rid = f"g-{term.casefold()}"
         if rid in seen:
             rid += f"-{k}"

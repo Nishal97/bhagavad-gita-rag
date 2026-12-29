@@ -7,7 +7,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
-from scripts.config import COLLECTION, DB_PATH, RECORDS_PATH
+
+try:
+    from .config import COLLECTION, DB_PATH
+except ImportError:
+    from config import COLLECTION, DB_PATH
 
 import chromadb
 

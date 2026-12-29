@@ -1,8 +1,12 @@
 """Index data/processed/records.json into Chroma. Rebuilds the collection from scratch each run."""
 import json
 
-from scripts.config import COLLECTION, DB_PATH, RECORDS_PATH
-from datastore import ChromaVectorStore
+try:
+    from .config import COLLECTION, DB_PATH, RECORDS_PATH
+    from .datastore import ChromaVectorStore
+except ImportError:
+    from config import COLLECTION, DB_PATH, RECORDS_PATH
+    from datastore import ChromaVectorStore
 
 BATCH = 200
 
