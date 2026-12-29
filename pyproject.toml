@@ -44,3 +44,7 @@ packages = ["src/my_ml_project"]
 line-length = 100
 # Notebooks are exploratory; don't fail CI on unused imports there.
 extend-exclude = ["notebooks"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
