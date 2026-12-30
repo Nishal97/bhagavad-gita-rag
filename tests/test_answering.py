@@ -80,3 +80,48 @@ def test_unusable_plan_becomes_a_plain_search(plan):
     store = FakeStore()
     prepare(store, "Who wrote this text?")
     assert store.queries == ["Who wrote the Bhagavad Gita?"]
+
+
+def chat(question, answer):
+    return [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("And the next verse?", "What does 2.48 say?"),
+    ("what about the previous one", "What does 2.46 say?"),
+    ("what is a verse?", None),
+])
+def test_next_and_previous_verse(message, expected):
+    history = chat("What does 2.47 say?", "words")
+    assert answering.neighbouring_verse(FakeStore(), message, history) == expected
+
+
+def test_follow_up_is_searched_as_a_full_question(plan):
+    full = "How is karma yoga different from bhakti yoga?"
+    plan({"about_chat": False, "question": full, "kind": "text", **QUIET})
+    store = FakeStore()
+    prepare(store, "how is it different?", chat("What is karma yoga?", "Selfless action."))
+    assert store.queries == [full]
+
+
+def test_question_about_the_chat_is_answered_from_the_chat(plan):
+    plan({"about_chat": True, "question": "What did I say?", "kind": "life", **QUIET})
+    history = chat("I am getting divorced", "I'm sorry.")
+    opening, messages = prepare(FakeStore(), "what did I say?", history)
+    assert opening == ""
+    assert messages[:2] == history
+
+
+def test_more_news_from_the_person_is_not_a_question_about_the_chat(plan):
+    plan({"about_chat": True, "question": "I still feel the same", "kind": "life",
+          "theme": "heartbreak", "searches": []})
+    history = chat("I am getting divorced", "I'm sorry.")
+    assert prepare(FakeStore(), "I still feel the same", history)[0].startswith("> ")
+
+
+def test_danger_check_sees_the_persons_own_words_and_earlier_messages(monkeypatch):
+    seen = []
+    monkeypatch.setattr(answering, "ask_json", lambda _, content, __: seen.append(content) or {})
+    answering.in_danger("I want it to end", chat("My marriage is over", "I'm sorry."))
+    assert "My marriage is over" in seen[0]
+    assert seen[0].endswith("Message: I want it to end")

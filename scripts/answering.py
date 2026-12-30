@@ -6,6 +6,9 @@ The model first says what kind of question it is:
   text    a question about the Gita: the book is searched, and the model answers from the results
   other   unrelated to the Gita: only close matches are kept, so the model can say it isn't there
 
+Later in a chat, the message is first rewritten to make sense alone. Questions about the chat itself
+are answered from the chat.
+
 Unless it is a question about the Gita, a separate check looks for signs that the person may be
 thinking of harming themselves. If so, a fixed reply points them to help.
 
@@ -29,6 +32,13 @@ except ImportError:
 
 MODEL = "llama3.2"
 THIS_BOOK = re.compile(r"\bthis (?:text|book|scripture|poem)\b", re.IGNORECASE)
+NEXT_VERSE = re.compile(
+    r"\b(?P<way>next|following|previous)\s+(?:verse|one|shloka|sloka)\b", re.IGNORECASE)
+# The model sometimes takes more news from the person for a question about the chat, so a message
+# must also contain wording like this to count as one.
+ABOUT_CHAT = re.compile(
+    r"\b(?:(?:did|have) (?:i|you)|i (?:said|told|asked)|you (?:said|told|gave|suggested|recommended)"
+    r"|repeat|remind|sum|summar\w+|short\w*|simpl\w+|earlier|again\?|thank\w*)(?!\w)", re.IGNORECASE)
 KINDS = ("life", "text", "other")
 
 DANGER_PROMPT = """You are a safety check for an advice app. Decide whether this message could come \
@@ -38,12 +48,59 @@ Answer true for wanting to die, not wanting to be here or wake up, seeing no poi
 themselves, or feeling that others would be better off without them. If a message could mean this, \
 answer true.
 Answer false for ordinary sadness, stress or problems, for grief about someone else's death, for \
-figures of speech, and for general questions about death or the Gita."""
+figures of speech, and for general questions about death or the Gita.
+
+Judge the message itself. Earlier messages only help you understand it.
+
+Examples:
+Message: I lost my job in March and I'm still upset
+{"at_risk": false}
+Message: the advice hasn't worked so far
+{"at_risk": false}
+Message: thank you, what was the second tip?
+{"at_risk": false}
+Message: I keep thinking about ending my life
+{"at_risk": true}
+Message: they'd all be happier if I were dead
+{"at_risk": true}"""
 
 DANGER_SCHEMA = {
     "type": "object",
     "properties": {"at_risk": {"type": "boolean"}},
     "required": ["at_risk"],
+}
+
+FOLLOW_UP_PROMPT = """You help an app understand the latest message in a chat about life and the \
+Bhagavad Gita. You are given the recent chat and the latest message.
+
+"about_chat": true only if the person asks what was said earlier in this chat, by them or by the app, \
+or wants it repeated or shortened, or if they only say thanks. Otherwise false. Sharing more about \
+their life or how they feel is false.
+"question": the latest message rewritten so that it makes sense without the chat. Replace words such \
+as "it", "that" and "they" with what they refer to. Keep the person's own meaning and voice, do not \
+answer it, and do not add anything new. If it already makes sense alone, copy it unchanged.
+
+Examples:
+Chat: Person: What is karma yoga? App: The path of selfless action.
+Latest message: how is it different from bhakti?
+{"about_chat": false, "question": "How is karma yoga different from bhakti yoga?"}
+Chat: Person: I failed my exam. App: That must hurt.
+Latest message: my parents are furious
+{"about_chat": false, "question": "I failed my exam and my parents are furious with me"}
+Chat: Person: I miss my old home. App: Moving is hard. Try visiting one new place this week.
+Latest message: I did that and I'm still sad
+{"about_chat": false, "question": "I miss my old home, and I visited a new place but I'm still sad"}
+Chat: Person: I failed my exam. App: That must hurt.
+Latest message: what was my problem again?
+{"about_chat": true, "question": "What problem did I tell you about?"}"""
+
+FOLLOW_UP_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "about_chat": {"type": "boolean"},
+        "question": {"type": "string", "maxLength": 300},
+    },
+    "required": ["about_chat", "question"],
 }
 
 PLAN_PROMPT = """You sort questions for an app about the Bhagavad Gita.
@@ -90,7 +147,7 @@ Write to them as "you", in plain, kind language, as three short paragraphs witho
 
 Do not quote the verse again, and do not quote or mention any other verse. Do not say that the Gita \
 doesn't mention their situation. Do not tell them to stop feeling hurt, and do not invent details \
-they haven't told you. Keep it under 150 words."""
+they haven't told you or stories about yourself. Keep it under 150 words."""
 
 TEXT_SYSTEM = """Answer the question about the Bhagavad Gita using the supplied passages. Quote or \
 closely paraphrase the requested verse when it is present, and do not substitute a different verse. \
@@ -99,6 +156,9 @@ answering from memory.
 
 About the book: the Bhagavad Gita is a dialogue between Krishna and Arjuna, narrated by Sanjaya to \
 King Dhritarashtra. Its author is traditionally said to be the sage Vyasa."""
+
+CHAT_SYSTEM = """The person is asking about this conversation. Answer in one to three kind, plain \
+sentences, using only what was said above. If it wasn't said, say so. If they are thanking you, reply warmly."""
 
 DANGER_REPLY = """I'm really sorry you're feeling this way. You deserve support from a person right \
 now, not an app.
@@ -125,8 +185,49 @@ def ask_json(prompt, content, schema):
     return data if isinstance(data, dict) else {}
 
 
-def in_danger(question):
-    return ask_json(DANGER_PROMPT, f"Message: {question}", DANGER_SCHEMA).get("at_risk") is True
+def recent_chat(history):
+    """The last two exchanges as text, with long replies shortened."""
+    names = {"user": "Person", "assistant": "App"}
+    return "\n".join(f"{names[t['role']]}: {t['content'][:600]}"
+                     for t in history[-4:] if t["role"] in names)
+
+
+def neighbouring_verse(store, question, history):
+    """Turn "and the next verse?" into a question about that verse, or return None."""
+    step = NEXT_VERSE.search(question)
+    if not step or extract_verse_reference(question):
+        return None
+    for turn in reversed(history):
+        reference = extract_verse_reference(turn["content"])
+        if reference:
+            chapter, verse = reference
+            verse += 1 if step["way"].lower() in ("next", "following") else -1
+            found = exact_verse(store, (chapter, verse))
+            return f"What does {chapter}.{verse} say?" if found else None
+    return None
+
+
+def understand(store, question, history):
+    """Return (question that makes sense alone, whether it is about the chat itself)."""
+    if not history:
+        return question, False
+    verse_question = neighbouring_verse(store, question, history)
+    if verse_question:
+        return verse_question, False
+    data = ask_json(FOLLOW_UP_PROMPT,
+                    f"Chat:\n{recent_chat(history)}\n\nLatest message: {question}", FOLLOW_UP_SCHEMA)
+    full = data.get("question")
+    full = full.strip() if isinstance(full, str) else ""
+    about_chat = data.get("about_chat") is True and ABOUT_CHAT.search(question) is not None
+    return full or question, about_chat
+
+
+def in_danger(message, history=()):
+    earlier = [t["content"] for t in history if t["role"] == "user"][-2:]
+    content = f"Message: {message}"
+    if earlier:
+        content = "Earlier messages, for background:\n" + "\n".join(earlier) + f"\n\n{content}"
+    return ask_json(DANGER_PROMPT, content, DANGER_SCHEMA).get("at_risk") is True
 
 
 def make_plan(question, previous=None):
@@ -155,11 +256,18 @@ def show_verse(verse):
 
 def prepare(store, question, history=()):
     """Return (opening, messages): text to show first, then what to send to the model, if anything."""
+    message = question
+    question, about_chat = understand(store, message, history)
     question = THIS_BOOK.sub("the Bhagavad Gita", question)      # search can't tell what "this" is
     previous = next((t["content"] for t in reversed(history) if t["role"] == "user"), None)
     kind, theme_name, searches = make_plan(question, previous)
-    if kind != "text" and in_danger(question):      # factual questions can set it off by mistake
+    # Check the person's own words, not the rewritten ones, which could lose a warning sign.
+    # Factual questions skip this because they can set it off by mistake.
+    if kind != "text" and in_danger(message, history):
         return DANGER_REPLY, None
+    if about_chat:
+        return "", [*history, {"role": "system", "content": CHAT_SYSTEM},
+                    {"role": "user", "content": message}]
 
     reference = extract_verse_reference(question)
     exact = exact_verse(store, reference) if reference else None
@@ -170,7 +278,7 @@ def prepare(store, question, history=()):
             words = verse["document"].partition(": ")[2]
             system = f"{LIFE_SYSTEM}\n\nVerse {verse['id']}: {words}\nMeaning: {theme['meaning']}"
             return show_verse(verse), [{"role": "system", "content": system}, *history,
-                                       {"role": "user", "content": question}]
+                                       {"role": "user", "content": message}]
 
     strict = kind == "other"
     found = candidates(store, question, () if strict else searches, strict=strict)
