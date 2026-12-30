@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import answering
-from scripts.answering import DANGER_REPLY, prepare
+from scripts.answering import ABUSE_REPLY, AFTER_ABUSE, DANGER_REPLY, prepare
 from scripts.config import RECORDS_PATH
 from scripts.themes import THEMES
 
@@ -125,3 +125,29 @@ def test_danger_check_sees_the_persons_own_words_and_earlier_messages(monkeypatc
     answering.in_danger("I want it to end", chat("My marriage is over", "I'm sorry."))
     assert "My marriage is over" in seen[0]
     assert seen[0].endswith("Message: I want it to end")
+
+
+@pytest.mark.parametrize("kind", ["life", "text", "other"])
+def test_abuse_gets_the_fixed_reply_for_every_kind_of_question(plan, kind):
+    plan({"kind": kind, "abused": True, **QUIET})
+    assert prepare(FakeStore(), "q") == (ABUSE_REPLY, None)
+
+
+def test_self_harm_reply_comes_before_the_abuse_reply(plan):
+    plan({"kind": "life", "at_risk": True, "abused": True, **QUIET})
+    assert prepare(FakeStore(), "q") == (DANGER_REPLY, None)
+
+
+def test_abuse_check_also_sees_the_rewritten_follow_up(monkeypatch):
+    seen = []
+    monkeypatch.setattr(answering, "being_abused", lambda message: seen.append(message))
+    monkeypatch.setattr(answering, "understand", lambda *_: ("I love him but he hit me", False))
+    monkeypatch.setattr(answering, "ask_json", lambda *_: {"kind": "life", "theme": "general"})
+    prepare(FakeStore(), "but I love him", chat("he hit me", "I'm sorry."))
+    assert seen == ["but I love him", "I love him but he hit me"]
+
+
+def test_life_replies_after_abuse_never_push_forgiveness(plan):
+    plan({"kind": "life", **QUIET})
+    _, messages = prepare(FakeStore(), "he says sorry", chat("he hit me", ABUSE_REPLY))
+    assert AFTER_ABUSE in messages[0]["content"]

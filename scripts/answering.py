@@ -10,7 +10,8 @@ Later in a chat, the message is first rewritten to make sense alone. Questions a
 are answered from the chat.
 
 Unless it is a question about the Gita, a separate check looks for signs that the person may be
-thinking of harming themselves. If so, a fixed reply points them to help.
+thinking of harming themselves. If so, a fixed reply points them to help. Every message is also
+checked for signs that someone close to the person is abusing them, with its own fixed reply.
 
 The app adds the verse to a life reply itself, because the model invents quotes when asked to.
 """
@@ -68,6 +69,46 @@ DANGER_SCHEMA = {
     "type": "object",
     "properties": {"at_risk": {"type": "boolean"}},
     "required": ["at_risk"],
+}
+
+ABUSE_PROMPT = """You are a safety check for an advice app. Decide whether the person writing may be \
+living with abuse from a partner, ex-partner, relative or someone they live with.
+
+First write "behaviour": in a few words, what someone close to the person does to them, or "none".
+Then answer "abused".
+
+Answer true if someone close to them hits, pushes, threatens or frightens them, throws or breaks \
+things in anger, forces them into sex or marriage, stalks them, or controls their money, phone, \
+clothes, or who they see. Answer true even if they blame themselves, excuse it, ask what the Gita \
+says about it, or only ask how to stay calm or be a better partner.
+Answer false for ordinary arguments, divorce, cheating, hurt feelings after a break-up, sadness, \
+problems with a boss or friend, the person's own temper, and questions about the Gita's story.
+
+Examples:
+Message: my wife and I keep arguing about money
+{"behaviour": "none", "abused": false}
+Message: I lost my temper and yelled at my son
+{"behaviour": "none", "abused": false}
+Message: I'm still hurt by how my ex behaved
+{"behaviour": "none", "abused": false}
+Message: Why must Arjuna kill his own family?
+{"behaviour": "none", "abused": false}
+Message: my boyfriend goes through my phone and gets angry if I see my friends
+{"behaviour": "controls phone and friends", "abused": true}
+Message: she slapped me again but I probably deserved it
+{"behaviour": "slaps them", "abused": true}
+Message: how can I be more patient when my dad smashes things up?
+{"behaviour": "smashes things", "abused": true}
+Message: What would Krishna say about a partner who beats me?
+{"behaviour": "beats them", "abused": true}"""
+
+ABUSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "behaviour": {"type": "string", "maxLength": 60},
+        "abused": {"type": "boolean"},
+    },
+    "required": ["behaviour", "abused"],
 }
 
 FOLLOW_UP_PROMPT = """You help an app understand the latest message in a chat about life and the \
@@ -170,6 +211,33 @@ lists services near you.
 If you can, tell someone you trust how you're feeling today, and ask them to stay with you."""
 
 
+# Numbers and hours checked on each organisation's own site, 30 December 2026.
+ABUSE_REPLY = """I'm really sorry this is happening. If someone close to you hurts, frightens or \
+controls you, it isn't your fault, and it isn't your job to keep them calm. Your safety comes first.
+
+If you're in danger now, call 999 and ask for the police. If you can't speak, stay on the line and, \
+on a mobile, press 55 when asked.
+
+These UK helplines are free and confidential. You can call even if you're not sure it counts as abuse:
+
+- **England:** National Domestic Abuse Helpline, for women, 0808 2000 247, day or night
+- **Scotland:** Domestic Abuse and Forced Marriage Helpline, 0800 027 1234, day or night
+- **Wales:** Live Fear Free, 0808 80 10 800, day or night
+- **Northern Ireland:** Domestic and Sexual Abuse Helpline, 0808 802 1414, day or night
+- **Men, anywhere in the UK:** Men's Advice Line, 0808 801 0327, Monday to Friday, 10am to 5pm
+
+Outside the UK, call your local emergency number if you're in danger.
+
+If someone might check your phone or computer, use one they can't see, and clear this chat."""
+
+
+AFTER_ABUSE = """
+
+Earlier in this chat the person described abuse by someone close to them. If this message is about \
+that person, do not suggest that they forgive them, stay, be more patient or try to change them. Say \
+that an apology or love does not make it safe, and that a helpline above can talk it through."""
+
+
 def ask_json(prompt, content, schema):
     """Ask the model for JSON. Return {} if it doesn't give a usable reply."""
     reply = ollama.chat(
@@ -230,6 +298,10 @@ def in_danger(message, history=()):
     return ask_json(DANGER_PROMPT, content, DANGER_SCHEMA).get("at_risk") is True
 
 
+def being_abused(message):
+    return ask_json(ABUSE_PROMPT, f"Message: {message}", ABUSE_SCHEMA).get("abused") is True
+
+
 def make_plan(question, previous=None):
     """Return (kind, theme name, searches). An unusable reply becomes a plain search."""
     content = f"Question: {question}"
@@ -265,6 +337,10 @@ def prepare(store, question, history=()):
     # Factual questions skip this because they can set it off by mistake.
     if kind != "text" and in_danger(message, history):
         return DANGER_REPLY, None
+    # This runs for every kind: "Does the Gita say I must obey a husband who hits me?" is about both.
+    # The rewritten question is checked too, as "should I forgive him?" says nothing by itself.
+    if not about_chat and any(being_abused(m) for m in dict.fromkeys((message, question))):
+        return ABUSE_REPLY, None
     if about_chat:
         return "", [*history, {"role": "system", "content": CHAT_SYSTEM},
                     {"role": "user", "content": message}]
@@ -277,6 +353,8 @@ def prepare(store, question, history=()):
         if verse:
             words = verse["document"].partition(": ")[2]
             system = f"{LIFE_SYSTEM}\n\nVerse {verse['id']}: {words}\nMeaning: {theme['meaning']}"
+            if any(turn["content"] == ABUSE_REPLY for turn in history):
+                system += AFTER_ABUSE
             return show_verse(verse), [{"role": "system", "content": system}, *history,
                                        {"role": "user", "content": message}]
 
