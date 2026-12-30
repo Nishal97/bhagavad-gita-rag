@@ -52,7 +52,7 @@ THEMES = [
     {
         "name": "anger",
         "about": "losing one's temper, rage, irritation, shouting, resentment boiling over",
-        "verses": ["2.63", "16.2", "5.23"],
+        "verses": ["16.2", "5.23", "2.56"],
         "meaning": "Anger clouds judgment, so we act against what we care about. The moment to "
                    "act is before it takes over: notice it, pause, then choose.",
     },
@@ -73,7 +73,7 @@ THEMES = [
     {
         "name": "being wronged",
         "about": "betrayed, cheated or hurt by someone, whether to forgive, a conflict with family",
-        "verses": ["12.13", "6.9", "16.2"],
+        "verses": ["6.9", "16.2", "2.56"],
         "meaning": "Letting go of ill will frees you from carrying it. That does not mean what they "
                    "did was fine, or that you must trust them again or give up what is yours.",
     },

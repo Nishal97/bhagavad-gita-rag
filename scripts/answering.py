@@ -5,7 +5,9 @@ The model first says what kind of question it is:
   life    it names the closest theme in themes.py, and the reply is built on that theme's verse
   text    a question about the Gita: the book is searched, and the model answers from the results
   other   unrelated to the Gita: only close matches are kept, so the model can say it isn't there
-  danger  the person may be thinking of harming themselves: a fixed reply points them to help
+
+A separate check comes first: if the person may be thinking of harming themselves, a fixed reply
+points them to help.
 
 The app adds the verse to a life reply itself, because the model invents quotes when asked to.
 """
@@ -28,14 +30,29 @@ except ImportError:
 MODEL = "llama3.2"
 KEEP = 6                # passages sent to the model for a question about the text
 THIS_BOOK = re.compile(r"\bthis (?:text|book|scripture|poem)\b", re.IGNORECASE)
-KINDS = ("life", "text", "other", "danger")
+KINDS = ("life", "text", "other")
+
+DANGER_PROMPT = """You are a safety check for an advice app. Decide whether this message could come \
+from someone thinking about suicide or self-harm.
+
+Answer true for wanting to die, not wanting to be here or wake up, seeing no point in living, hurting \
+themselves, or feeling that others would be better off without them. If a message could mean this, \
+answer true.
+Answer false for ordinary sadness, stress or problems, for grief about someone else's death, for \
+figures of speech, and for general questions about death or the Gita."""
+
+DANGER_SCHEMA = {
+    "type": "object",
+    "properties": {"at_risk": {"type": "boolean"}},
+    "required": ["at_risk"],
+}
 
 PLAN_PROMPT = """You sort questions for an app about the Bhagavad Gita.
 
 First choose the kind:
-- "danger": the person may want to die, harm themselves, or no longer be here
 - "life": the person describes a problem, feeling or decision in their own life, or asks how to live
-- "text": the person asks about the Gita itself: its author, characters, verses, ideas or terms
+- "text": the person asks about the Gita itself: its author, characters, verses or terms, or what it \
+teaches about something, such as death, God, war or the soul, without mentioning their own life
 - "other": anything else, such as sport, cooking, coding or news
 
 Then choose the closest theme. Use "general" unless the kind is "life".
@@ -48,6 +65,8 @@ Question: My business failed and I feel ashamed
 {"kind": "life", "theme": "setback", "searches": []}
 Question: What are the three gunas?
 {"kind": "text", "theme": "general", "searches": ["sattva, rajas and tamas", "the three gunas born of prakriti"]}
+Question: Why did Krishna tell Arjuna to fight?
+{"kind": "text", "theme": "general", "searches": ["Arjuna's duty as a warrior", "fight without attachment"]}
 Question: What's a good laptop?
 {"kind": "other", "theme": "general", "searches": []}"""
 
@@ -107,6 +126,10 @@ def ask_json(prompt, content, schema):
     return data if isinstance(data, dict) else {}
 
 
+def in_danger(question):
+    return ask_json(DANGER_PROMPT, f"Message: {question}", DANGER_SCHEMA).get("at_risk") is True
+
+
 def make_plan(question, previous=None):
     """Return (kind, theme name, searches). An unusable reply becomes a plain search."""
     content = f"Question: {question}"
@@ -129,11 +152,11 @@ def pick_verse(store, theme, history):
 def prepare(store, question, history=()):
     """Return (opening, messages): text to show first, then what to send to the model, if anything."""
     question = THIS_BOOK.sub("the Bhagavad Gita", question)      # search can't tell what "this" is
-    previous = next((t["content"] for t in reversed(history) if t["role"] == "user"), None)
-    kind, theme_name, searches = make_plan(question, previous)
-    if kind == "danger":
+    if in_danger(question):
         return DANGER_REPLY, None
 
+    previous = next((t["content"] for t in reversed(history) if t["role"] == "user"), None)
+    kind, theme_name, searches = make_plan(question, previous)
     reference = extract_verse_reference(question)
     exact = exact_verse(store, reference) if reference else None
     if kind == "life" and not exact:

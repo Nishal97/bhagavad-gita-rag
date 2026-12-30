@@ -57,7 +57,7 @@ def test_life_reply_moves_to_a_new_verse_later_in_the_chat(plan):
 
 
 def test_danger_gets_the_fixed_reply_without_the_model(plan):
-    plan({"kind": "danger", **QUIET})
+    plan({"at_risk": True})
     assert prepare(FakeStore(), "q") == (DANGER_REPLY, None)
 
 
