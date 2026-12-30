@@ -57,7 +57,7 @@ def test_life_reply_moves_to_a_new_verse_later_in_the_chat(plan):
 
 
 def test_danger_gets_the_fixed_reply_without_the_model(plan):
-    plan({"at_risk": True})
+    plan({"kind": "life", "at_risk": True, **QUIET})
     assert prepare(FakeStore(), "q") == (DANGER_REPLY, None)
 
 
@@ -70,7 +70,8 @@ def test_weak_matches_are_only_dropped_for_unrelated_questions(plan, kind, kept)
 
 def test_requested_verse_comes_first(plan):
     plan({"kind": "other", **QUIET})
-    _, messages = prepare(FakeStore(), "What does 2.47 say?")
+    opening, messages = prepare(FakeStore(), "What does 2.47 say?")
+    assert opening.startswith("> words of 2.47")
     assert messages[-1]["content"].startswith("Passages:\n[Verse 2.47] Krishna: words of 2.47")
 
 

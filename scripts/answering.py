@@ -6,8 +6,8 @@ The model first says what kind of question it is:
   text    a question about the Gita: the book is searched, and the model answers from the results
   other   unrelated to the Gita: only close matches are kept, so the model can say it isn't there
 
-A separate check comes first: if the person may be thinking of harming themselves, a fixed reply
-points them to help.
+Unless it is a question about the Gita, a separate check looks for signs that the person may be
+thinking of harming themselves. If so, a fixed reply points them to help.
 
 The app adds the verse to a life reply itself, because the model invents quotes when asked to.
 """
@@ -28,7 +28,6 @@ except ImportError:
     from themes import BY_NAME, THEMES
 
 MODEL = "llama3.2"
-KEEP = 6                # passages sent to the model for a question about the text
 THIS_BOOK = re.compile(r"\bthis (?:text|book|scripture|poem)\b", re.IGNORECASE)
 KINDS = ("life", "text", "other")
 
@@ -149,14 +148,19 @@ def pick_verse(store, theme, history):
     return store.get_record((unused or theme["verses"])[0])
 
 
+def show_verse(verse):
+    words = verse["document"].partition(": ")[2]
+    return f"> {words}\n>\n> *Bhagavad Gita {verse['id']}*\n\n"
+
+
 def prepare(store, question, history=()):
     """Return (opening, messages): text to show first, then what to send to the model, if anything."""
     question = THIS_BOOK.sub("the Bhagavad Gita", question)      # search can't tell what "this" is
-    if in_danger(question):
-        return DANGER_REPLY, None
-
     previous = next((t["content"] for t in reversed(history) if t["role"] == "user"), None)
     kind, theme_name, searches = make_plan(question, previous)
+    if kind != "text" and in_danger(question):      # factual questions can set it off by mistake
+        return DANGER_REPLY, None
+
     reference = extract_verse_reference(question)
     exact = exact_verse(store, reference) if reference else None
     if kind == "life" and not exact:
@@ -164,15 +168,15 @@ def prepare(store, question, history=()):
         verse = pick_verse(store, theme, history)
         if verse:
             words = verse["document"].partition(": ")[2]
-            system = (f"{LIFE_SYSTEM}\n\nVerse {verse['id']}: {words}\nMeaning: {theme['meaning']}")
-            opening = f"> {words}\n>\n> *Bhagavad Gita {verse['id']}*\n\n"
-            return opening, [{"role": "system", "content": system}, *history,
-                             {"role": "user", "content": question}]
+            system = f"{LIFE_SYSTEM}\n\nVerse {verse['id']}: {words}\nMeaning: {theme['meaning']}"
+            return show_verse(verse), [{"role": "system", "content": system}, *history,
+                                       {"role": "user", "content": question}]
 
     strict = kind == "other"
-    found = candidates(store, question, () if strict else searches, strict=strict, keep=KEEP)
+    found = candidates(store, question, () if strict else searches, strict=strict)
     if exact:
-        found = [exact] + [p for p in found if p["id"] != exact["id"]][:KEEP - 1]
+        found = [exact] + [p for p in found if p["id"] != exact["id"]]
     context = format_passages(found) or NO_PASSAGES
-    return "", [{"role": "system", "content": TEXT_SYSTEM}, *history,
-                {"role": "user", "content": f"Passages:\n{context}\n\nQuestion: {question}"}]
+    opening = show_verse(exact) if exact else ""
+    return opening, [{"role": "system", "content": TEXT_SYSTEM}, *history,
+                     {"role": "user", "content": f"Passages:\n{context}\n\nQuestion: {question}"}]

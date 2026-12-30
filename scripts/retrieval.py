@@ -6,8 +6,8 @@ import re
 # about 1.4 and 1.6, so the system prompt also tells the model to say when the answer isn't there.
 MAX_DISTANCE = 1.6
 
-CANDIDATES = 20         # results taken from each search
-RANK_SMOOTHING = 10     # higher values reward passages found by several searches
+OWN_RESULTS = 4         # passages from searching the question itself
+EXTRA_RESULTS = 2       # passages from each search phrase the model suggests
 
 NO_PASSAGES = "(No relevant passages were found.)"
 
@@ -38,24 +38,22 @@ def exact_verse(store, reference: tuple[int, int]) -> dict | None:
     return store.get_record(f"{chapter}.{verse}")
 
 
-def candidates(store, question: str, searches=(), strict=False, keep=6) -> list[dict]:
-    """Search for the question and each phrase, and merge the rankings, best first.
+def candidates(store, question: str, searches=(), strict=False) -> list[dict]:
+    """Return the question's own closest passages, then the best new ones from each extra search.
 
     Weak matches are only dropped when strict is set, for questions that look unrelated to the Gita.
     """
-    scores: dict[str, float] = {}
     records: dict[str, dict] = {}
-    for query in (question, *searches):
-        results = store.search(query, n_results=CANDIDATES)
-        rows = zip(results["ids"][0], results["documents"][0], results["metadatas"][0],
-                   results["distances"][0])
-        for rank, (record_id, document, metadata, distance) in enumerate(rows):
-            if strict and distance > MAX_DISTANCE:
-                continue
-            records[record_id] = {"id": record_id, "document": document, "metadata": metadata}
-            scores[record_id] = scores.get(record_id, 0) + 1 / (RANK_SMOOTHING + rank)
-    best = sorted(scores, key=scores.get, reverse=True)[:keep]
-    return [records[record_id] for record_id in best]
+    for query, wanted in ((question, OWN_RESULTS), *((s, EXTRA_RESULTS) for s in searches)):
+        results = store.search(query, n_results=wanted)
+        for record_id, document, metadata, distance in zip(
+            results["ids"][0], results["documents"][0], results["metadatas"][0],
+            results["distances"][0],
+        ):
+            if not strict or distance <= MAX_DISTANCE:
+                records.setdefault(
+                    record_id, {"id": record_id, "document": document, "metadata": metadata})
+    return list(records.values())
 
 
 def label(passage: dict) -> str:

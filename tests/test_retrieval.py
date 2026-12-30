@@ -62,12 +62,12 @@ def test_weak_matches_are_kept_unless_strict():
     assert ids(candidates(store, "q", strict=True)) == ["near"]
 
 
-def test_passages_found_by_several_searches_rank_first():
+def test_extra_searches_never_push_out_the_questions_own_matches():
     store = FakeStore({
-        "q": [("a", 1.0), ("shared", 1.1)],
-        "theme": [("b", 1.0), ("shared", 1.1)],
+        "q": [(f"own{n}", 1.0) for n in range(9)],
+        "theme": [("own0", 0.1), ("new", 0.2), ("spare", 0.3)],
     })
-    assert ids(candidates(store, "q", ["theme"])) == ["shared", "a", "b"]
+    assert ids(candidates(store, "q", ["theme"])) == ["own0", "own1", "own2", "own3", "new"]
 
 
 def test_passages_are_labelled_with_their_verse():
