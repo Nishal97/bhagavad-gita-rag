@@ -2,28 +2,19 @@ import gradio as gr
 import ollama
 
 try:
+    from .answering import MODEL, prepare
     from .datastore import ChromaVectorStore
     from .index_documents import ensure_index
-    from .retrieval import get_context
 except ImportError:
+    from answering import MODEL, prepare
     from datastore import ChromaVectorStore
     from index_documents import ensure_index
-    from retrieval import get_context
 
 store = ChromaVectorStore()
 ensure_index(store)
 
-SYSTEM = (
-    "Answer using the supplied context. Quote or closely paraphrase the requested verse "
-    "when it is present. Do not substitute a different verse or a general summary. "
-    "If the context does not contain the answer, say so instead of answering from memory."
-)
-
-
 def respond(question,history):
-    context = get_context(store, question)
-
-    msgs = [{"role":"system","content":SYSTEM}]
+    past = []
 
     for turn in history:
         content = turn["content"]
@@ -37,16 +28,16 @@ def respond(question,history):
                 and isinstance(block.get("text"), str)
             )
 
-        msgs.append({"role": turn["role"], "content": content})
+        past.append({"role": turn["role"], "content": content})
 
-    msgs.append({
-        "role": "user",
-        "content": f"Context:\n{context}\n\nQuestion: {question}",
-    })
+    answer, msgs = prepare(store, question, past)
+    if answer:
+        yield answer
+    if msgs is None:
+        return
 
-    answer=""
     stream = ollama.chat(
-        model="llama3.2",
+        model=MODEL,
         messages=msgs,
         stream=True,
     )
