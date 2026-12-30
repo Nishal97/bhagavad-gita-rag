@@ -57,8 +57,7 @@ def respond(question,history):
 demo = gr.ChatInterface(
     respond,
     title="Bhagavad Gita Q&A",
-    description="Ask a question and get an answer grounded in the text.",
-    examples=["What is karma yoga?", "What does 2.47 say?", "How should I deal with failure?"],
+    description="Ask a question and get an answer grounded in the text."
 )
 
 demo.launch(
