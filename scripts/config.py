@@ -8,3 +8,4 @@ LOCAL_RECORDS_PATH = ROOT / "data" / "processed" / "records.json"   # output of 
 RECORDS_PATH = LOCAL_RECORDS_PATH if LOCAL_RECORDS_PATH.exists() else ROOT / "records.json"
 DB_PATH = ROOT / "data" / "chroma_db"                          # the Chroma database folder
 COLLECTION = "gita"
+QUESTIONS_PATH = ROOT / "evals" / "questions.json"             # used by evaluate.py

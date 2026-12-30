@@ -4,20 +4,16 @@ import ollama
 try:
     from .datastore import ChromaVectorStore
     from .index_documents import ensure_index
+    from .prompting import MODEL, SYSTEM, user_message
     from .retrieval import get_context
 except ImportError:
     from datastore import ChromaVectorStore
     from index_documents import ensure_index
+    from prompting import MODEL, SYSTEM, user_message
     from retrieval import get_context
 
 store = ChromaVectorStore()
 ensure_index(store)
-
-SYSTEM = (
-    "Answer using the supplied context. Quote or closely paraphrase the requested verse "
-    "when it is present. Do not substitute a different verse or a general summary. "
-    "If the context does not contain the answer, say so instead of answering from memory."
-)
 
 
 def respond(question,history):
@@ -39,14 +35,11 @@ def respond(question,history):
 
         msgs.append({"role": turn["role"], "content": content})
 
-    msgs.append({
-        "role": "user",
-        "content": f"Context:\n{context}\n\nQuestion: {question}",
-    })
+    msgs.append(user_message(context, question))
 
     answer=""
     stream = ollama.chat(
-        model="llama3.2",
+        model=MODEL,
         messages=msgs,
         stream=True,
     )
