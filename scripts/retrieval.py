@@ -6,6 +6,9 @@ import re
 # about 1.4 and 1.6, so the system prompt also tells the model to say when the answer isn't there.
 MAX_DISTANCE = 1.6
 
+OWN_RESULTS = 4         # passages from searching the question itself
+EXTRA_RESULTS = 2       # passages from each search phrase the model suggests
+
 NO_PASSAGES = "(No relevant passages were found.)"
 
 _CHAPTER = r"\b(?:chapter|ch\.?)\s*(?P<chapter>\d{1,2})\b"
@@ -30,24 +33,39 @@ def extract_verse_reference(question: str) -> tuple[int, int] | None:
     return None
 
 
-def get_context(store, question: str) -> str:
-    reference = extract_verse_reference(question)
-    documents: list[str] = []
-    seen_ids: set[str] = set()
+def exact_verse(store, reference: tuple[int, int]) -> dict | None:
+    chapter, verse = reference
+    return store.get_record(f"{chapter}.{verse}")
 
-    if reference:
-        chapter, verse = reference
-        record = store.get_record(f"{chapter}.{verse}")
-        if record:
-            seen_ids.add(record["id"])
-            documents.append(f"[Exact verse {chapter}.{verse}] {record['document']}")
 
-    results = store.search(question, n_results=4)
-    for record_id, document, distance in zip(
-        results["ids"][0], results["documents"][0], results["distances"][0]
-    ):
-        if record_id not in seen_ids and distance <= MAX_DISTANCE:
-            seen_ids.add(record_id)
-            documents.append(document)
+def candidates(store, question: str, searches=(), strict=False) -> list[dict]:
+    """Return the question's own closest passages, then the best new ones from each extra search.
 
-    return "\n\n".join(documents) or NO_PASSAGES
+    Weak matches are only dropped when strict is set, for questions that look unrelated to the Gita.
+    """
+    records: dict[str, dict] = {}
+    for query, wanted in ((question, OWN_RESULTS), *((s, EXTRA_RESULTS) for s in searches)):
+        results = store.search(query, n_results=wanted)
+        for record_id, document, metadata, distance in zip(
+            results["ids"][0], results["documents"][0], results["metadatas"][0],
+            results["distances"][0],
+        ):
+            if not strict or distance <= MAX_DISTANCE:
+                records.setdefault(
+                    record_id, {"id": record_id, "document": document, "metadata": metadata})
+    return list(records.values())
+
+
+def label(passage: dict) -> str:
+    """Say where a passage comes from, so that the model can name the verse it quotes."""
+    meta = passage["metadata"]
+    kind = meta.get("type")
+    if kind == "verse":
+        return f"Verse {meta['chapter']}.{meta['verse']}"
+    if kind in ("commentary", "note"):
+        return f"{kind.title()} on chapter {meta['chapter']}"
+    return str(kind or "passage").title()
+
+
+def format_passages(passages: list[dict]) -> str:
+    return "\n\n".join(f"[{label(p)}] {p['document']}" for p in passages)
