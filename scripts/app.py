@@ -1,61 +1,27 @@
 import gradio as gr 
 import ollama
-import re
 
 try:
     from .datastore import ChromaVectorStore
+    from .index_documents import ensure_index
+    from .retrieval import get_context
 except ImportError:
     from datastore import ChromaVectorStore
+    from index_documents import ensure_index
+    from retrieval import get_context
 
 store = ChromaVectorStore()
+ensure_index(store)
 
 SYSTEM = (
     "Answer using the supplied context. Quote or closely paraphrase the requested verse "
-    "when it is present. Do not substitute a different verse or a general summary."
+    "when it is present. Do not substitute a different verse or a general summary. "
+    "If the context does not contain the answer, say so instead of answering from memory."
 )
 
 
-def extract_verse_reference(question: str) -> tuple[int, int] | None:
-    patterns = (
-        r"\bchapter\s*(\d{1,2})\s*(?:verse|v\.?|:|\.)\s*(\d{1,3})\b",
-        r"\b(\d{1,2})\.(\d{1,3})\b",
-        r"\b(\d{1,2})\s*:\s*(\d{1,3})\b",
-    )
-    for pattern in patterns:
-        match = re.search(pattern, question, flags=re.IGNORECASE)
-        if match:
-            return int(match.group(1)), int(match.group(2))
-    return None
-
-
-def get_context(question: str) -> str:
-    reference = extract_verse_reference(question)
-    documents: list[str] = []
-    seen_ids: set[str] = set()
-
-    if reference:
-        chapter, verse = reference
-        record = store.get_record(f"{chapter}.{verse}")
-        if record:
-            seen_ids.add(record["id"])
-            documents.append(
-                f"[Exact verse {chapter}.{verse}] {record['document']}"
-            )
-
-    results = store.search(question, n_results=4)
-    for record_id, document in zip(results["ids"][0], results["documents"][0]):
-        if record_id not in seen_ids:
-            seen_ids.add(record_id)
-            documents.append(document)
-
-    return "\n\n".join(documents)
-
-#results = store.search(question, n_results= 4)
-#context = "\n\n".join(results["documents"][0])
-
-
 def respond(question,history):
-    context = get_context(question)
+    context = get_context(store, question)
 
     msgs = [{"role":"system","content":SYSTEM}]
 
