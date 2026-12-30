@@ -1,21 +1,26 @@
 import pytest
 
 from scripts import index_documents
-from scripts.retrieval import MAX_DISTANCE, NO_PASSAGES, extract_verse_reference, get_context
+from scripts.retrieval import MAX_DISTANCE, candidates, extract_verse_reference, format_passages
 
 
 class FakeStore:
-    def __init__(self, distance=1.0, count=0):
-        self.distance, self._count = distance, count
+    """Returns a fixed ranking for each query: {query: [(id, distance), ...]}."""
+
+    def __init__(self, rankings=None, count=0):
+        self.rankings, self._count = rankings or {}, count
 
     def count(self):
         return self._count
 
-    def get_record(self, record_id):
-        return {"id": record_id, "document": "exact text"} if record_id == "2.47" else None
-
     def search(self, query, n_results=5):
-        return {"ids": [["3.1"]], "documents": [["search text"]], "distances": [[self.distance]]}
+        rows = self.rankings.get(query, [])[:n_results]
+        return {
+            "ids": [[r for r, _ in rows]],
+            "documents": [[f"text {r}" for r, _ in rows]],
+            "metadatas": [[{"type": "verse", "chapter": 2, "verse": 47} for _ in rows]],
+            "distances": [[d for _, d in rows]],
+        }
 
 
 @pytest.mark.parametrize("question", [
@@ -47,17 +52,27 @@ def test_no_verse_reference(question):
     assert extract_verse_reference(question) is None
 
 
-def test_weak_matches_are_dropped():
-    assert get_context(FakeStore(MAX_DISTANCE + 0.1), "Best pizza in London?") == NO_PASSAGES
+def ids(passages):
+    return [p["id"] for p in passages]
 
 
-def test_good_matches_are_kept():
-    assert get_context(FakeStore(), "What is duty?") == "search text"
+def test_weak_matches_are_kept_unless_strict():
+    store = FakeStore({"q": [("near", 1.0), ("far", MAX_DISTANCE + 0.1)]})
+    assert ids(candidates(store, "q")) == ["near", "far"]
+    assert ids(candidates(store, "q", strict=True)) == ["near"]
 
 
-def test_exact_verse_is_kept_when_search_is_weak():
-    context = get_context(FakeStore(MAX_DISTANCE + 0.1), "chapter 2, verse 47")
-    assert context == "[Exact verse 2.47] exact text"
+def test_passages_found_by_several_searches_rank_first():
+    store = FakeStore({
+        "q": [("a", 1.0), ("shared", 1.1)],
+        "theme": [("b", 1.0), ("shared", 1.1)],
+    })
+    assert ids(candidates(store, "q", ["theme"])) == ["shared", "a", "b"]
+
+
+def test_passages_are_labelled_with_their_verse():
+    store = FakeStore({"q": [("2.47", 1.0)]})
+    assert format_passages(candidates(store, "q")) == "[Verse 2.47] text 2.47"
 
 
 @pytest.mark.parametrize(("count", "builds"), [(0, 1), (5, 0)])

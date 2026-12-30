@@ -1,0 +1,81 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import answering
+from scripts.answering import DANGER_REPLY, prepare
+from scripts.config import RECORDS_PATH
+from scripts.themes import THEMES
+
+QUIET = {"theme": "general", "searches": []}
+
+
+class FakeStore:
+    def __init__(self, distance=1.0):
+        self.distance, self.queries = distance, []
+
+    def get_record(self, record_id):
+        chapter, verse = record_id.split(".")
+        return {"id": record_id, "document": f"Krishna: words of {record_id}",
+                "metadata": {"type": "verse", "chapter": chapter, "verse": verse}}
+
+    def search(self, query, n_results=5):
+        self.queries.append(query)
+        meta = {"type": "verse", "chapter": 3, "verse": 1}
+        return {"ids": [["3.1"]], "documents": [["search text"]],
+                "metadatas": [[meta]], "distances": [[self.distance]]}
+
+
+@pytest.fixture
+def plan(monkeypatch):
+    """Make the model's plan the given value."""
+    def use(reply):
+        text = reply if isinstance(reply, str) else json.dumps(reply)
+        monkeypatch.setattr(answering.ollama, "chat", lambda **_: SimpleNamespace(
+            message=SimpleNamespace(content=text)))
+    return use
+
+
+def test_every_theme_verse_is_in_the_book():
+    ids = {r["id"] for r in json.loads(RECORDS_PATH.read_text(encoding="utf-8"))}
+    assert [v for t in THEMES for v in t["verses"] if v not in ids] == []
+
+
+def test_life_reply_opens_with_the_exact_verse(plan):
+    plan({"kind": "life", "theme": "setback", "searches": []})
+    opening, messages = prepare(FakeStore(), "I was passed over")
+    assert opening == "> words of 2.47\n>\n> *Bhagavad Gita 2.47*\n\n"
+    assert "words of 2.47" in messages[0]["content"]
+
+
+def test_life_reply_moves_to_a_new_verse_later_in_the_chat(plan):
+    plan({"kind": "life", "theme": "setback", "searches": []})
+    first, _ = prepare(FakeStore(), "I was passed over")
+    history = [{"role": "user", "content": "q"}, {"role": "assistant", "content": first}]
+    assert "*Bhagavad Gita 2.48*" in prepare(FakeStore(), "It still hurts", history)[0]
+
+
+def test_danger_gets_the_fixed_reply_without_the_model(plan):
+    plan({"kind": "danger", **QUIET})
+    assert prepare(FakeStore(), "q") == (DANGER_REPLY, None)
+
+
+@pytest.mark.parametrize(("kind", "kept"), [("text", True), ("other", False)])
+def test_weak_matches_are_only_dropped_for_unrelated_questions(plan, kind, kept):
+    plan({"kind": kind, **QUIET})
+    _, messages = prepare(FakeStore(distance=1.7), "q")
+    assert ("search text" in messages[-1]["content"]) is kept
+
+
+def test_requested_verse_comes_first(plan):
+    plan({"kind": "other", **QUIET})
+    _, messages = prepare(FakeStore(), "What does 2.47 say?")
+    assert messages[-1]["content"].startswith("Passages:\n[Verse 2.47] Krishna: words of 2.47")
+
+
+def test_unusable_plan_becomes_a_plain_search(plan):
+    plan("not json")
+    store = FakeStore()
+    prepare(store, "Who wrote this text?")
+    assert store.queries == ["Who wrote the Bhagavad Gita?"]
